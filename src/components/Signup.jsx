@@ -1,112 +1,63 @@
 import { useFormik } from "formik";
-import React from "react";
 import * as Yup from "yup";
-import { ToastContainer, toast } from "react-toastify";
-function Singin() {
+import { Link, useNavigate } from "react-router-dom";
+import { toast } from "react-toastify";
+import { useAuth } from "../context/AuthContext";
+import { api } from "../lib/market";
+import { AuthLayout, Field, primaryBtn } from "./AuthLayout";
+
+function Signup() {
+  const { login } = useAuth();
+  const navigate = useNavigate();
+
   const formik = useFormik({
-    initialValues: {
-      username: "",
-      email: "",
-      password: "",
-    },
+    initialValues: { name: "", email: "", password: "" },
     validationSchema: Yup.object({
-      username:Yup.string()
-      .required("user name required"),
-      email: Yup.string()
-        .email("email is not valid")
-        .required("email is required"),
+      name: Yup.string().trim().required("Name is required"),
+      email: Yup.string().email("Email is not valid").required("Email is required"),
       password: Yup.string()
-        .min(3, "password length minimum 3")
-        .max(6, "your password is too long")
-        .matches(/[A-Z]/, "One upper case is needed")
-        .matches(/[@,$,&]/, "One special character is needed")
-        .required("password is required"),
+        .min(6, "At least 6 characters")
+        .matches(/[A-Z]/, "Add at least one uppercase letter")
+        .matches(/[^A-Za-z0-9]/, "Add at least one special character")
+        .required("Password is required"),
     }),
-    onSubmit: (values) => {
-      fetch("http://localhost:5000/api/auth/register", {
-        method: "POST",
-        headers: {
-          "Content-type": "application/json",
-        },
-        body: JSON.stringify(values),
-      })
-        .then((res) => res.json())
-        .then((data) => console.log(data));
-      toast.success("sign up successfull ");
+    onSubmit: async (values, { setSubmitting }) => {
+      try {
+        await api("/auth/register", { method: "POST", body: JSON.stringify(values) });
+        // Log straight in after sign-up.
+        const data = await api("/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ email: values.email, password: values.password }),
+        });
+        login(data.token, { email: values.email, ...data.user });
+        toast.success("Account created — you have ₹1,00,000 paper cash");
+        navigate("/");
+      } catch (e) {
+        toast.error(e.message);
+      } finally {
+        setSubmitting(false);
+      }
     },
   });
+
   return (
-    <>
-      <div className="min-h-screen flex items-center justify-center bg-gray-100">
-        <form
-          onSubmit={formik.handleSubmit}
-          className="bg-white p-8 rounded-xl shadow-lg w-full max-w-md"
-        >
-          <h1 className="text-2xl font-bold text-center mb-6">Sign Up</h1>
-          <div className="mb-4">
-            {/*username*/}
-            <input type="text" 
-            name="username"
-            placeholder="Enter name"
-            value={formik.values.username}
-            onChange={formik.handleChange}
-            onBlur={formik.handleBlur}
-            className="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            {formik.touched.username && formik.errors.username &&(
-                <p className="text-red-500 text-sm mt-1">
-                    {formik.errors.username}
-                </p>
-            )}
-          </div>
-           {/* Email */}
-        <div className="mb-4">
-          <input
-            type="email"
-            name="email"
-            placeholder="Enter email"
-            value={formik.values.email}
-            onChange={formik.handleChange}
-            onBlur={formik.handleBlur}
-            className="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          {formik.touched.email && formik.errors.email && (
-            <p className="text-red-500 text-sm mt-1">
-              {formik.errors.email}
-            </p>
-          )}
-        </div>
-
-        {/* Password */}
-        <div className="mb-6">
-          <input
-            type="password"
-            name="password"
-            placeholder="Enter password"
-            value={formik.values.password}
-            onChange={formik.handleChange}
-            onBlur={formik.handleBlur}
-            className="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          {formik.touched.password && formik.errors.password && (
-            <p className="text-red-500 text-sm mt-1">
-              {formik.errors.password}
-            </p>
-          )}
-        </div>
-
-        {/* Button */}
-        <button
-          type="submit"
-          className="w-full bg-blue-600 text-white py-2 rounded-lg font-semibold hover:bg-blue-700 transition duration-300"
-        >
-          Sign Up
+    <AuthLayout title="Create your account" subtitle="Start paper trading with ₹1,00,000 virtual cash">
+      <form onSubmit={formik.handleSubmit} noValidate>
+        <Field formik={formik} name="name" label="Full name" placeholder="Rahul Sharma" autoComplete="name" />
+        <Field formik={formik} name="email" label="Email" type="email" placeholder="you@example.com" autoComplete="email" />
+        <Field formik={formik} name="password" label="Password" type="password" placeholder="Min 6 chars, 1 uppercase, 1 symbol" autoComplete="new-password" />
+        <button type="submit" disabled={formik.isSubmitting} className={`${primaryBtn} mt-2`}>
+          {formik.isSubmitting ? "Creating account…" : "Create account"}
         </button>
-        </form>
-      </div>
-      <ToastContainer autoClose={2000} />
-    </>
+      </form>
+      <p className="mt-5 text-center text-sm text-mute">
+        Already have an account?{" "}
+        <Link to="/login" className="font-semibold text-brand hover:underline">
+          Log in
+        </Link>
+      </p>
+    </AuthLayout>
   );
 }
 
-export default Singin;
+export default Signup;

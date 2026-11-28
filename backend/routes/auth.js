@@ -9,6 +9,10 @@ const router = express.Router();
 router.post("/register", async (req, res) => {
   try {
     const { name, email, password } = req.body;
+    if (!name || !email || !password)
+      return res.status(400).json({ msg: "Name, email and password are required" });
+    if (await User.findOne({ email }))
+      return res.status(400).json({ msg: "Email already registered" });
 
     const hashed = await bcrypt.hash(password, 10);
 
@@ -45,6 +49,7 @@ router.post("/login", async (req, res) => {
       token,
       user: {
         name: user.name,
+        email: user.email,
         balance: user.balance
       }
     });
