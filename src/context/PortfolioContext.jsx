@@ -1,109 +1,90 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { toast } from "react-toastify";
 import { useAuth } from "./AuthContext";
-import { isCrypto } from "../lib/market";
-import { calcCharges } from "../lib/charges";
+import { api, fmt, ticker } from "../lib/market";
 
 /*
- * Paper-trading portfolio, filled at the live market price.
- * Stored in localStorage per user (backend has no orders API yet).
+ * Paper-trading portfolio stored on the server. The browser only sends intent
+ * (symbol / side / qty / order type); fills happen at the server's live price,
+ * and the server-side order engine executes LIMIT / SL-M orders and Target /
+ * Stop-loss exits even when this tab is closed. We poll to pick those up.
  */
 
 const PortfolioContext = createContext(null);
-const START_CASH = 100000;
-
-const fresh = (cash = START_CASH) => ({ cash, holdings: {}, orders: [], realized: 0, charges: 0 });
-
-function load(key, cash) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fresh(cash);
-  } catch {
-    return fresh(cash);
-  }
-}
+const EMPTY = { cash: 0, capital: 0, deposited: 0, holdings: {}, pending: [], orders: [], ledger: [], realized: 0, charges: 0 };
+const ENGINE_TYPES = { TARGET: "🎯 Target hit", STOPLOSS: "🛑 Stop-loss hit", SETTLEMENT: "Expiry settled", LIMIT: "Limit order filled", "SL-M": "SL-M order triggered" };
 
 export function PortfolioProvider({ children }) {
   const { user } = useAuth();
-  const key = `bull:portfolio:${user?.email || user?.name || "guest"}`;
-  const startCash = user?.balance ?? START_CASH;
-  const [store, setStore] = useState(() => ({ key, data: load(key, startCash) }));
+  const [pf, setPf] = useState(EMPTY);
+  const [loaded, setLoaded] = useState(false);
+  const lastOrder = useRef(null);
 
-  // Switch portfolio when the logged-in user changes.
-  if (store.key !== key) setStore({ key, data: load(key, startCash) });
-  const pf = store.key === key ? store.data : load(key, startCash);
+  const apply = useCallback((p, notify = false) => {
+    const newest = p.orders?.[0]?.id ?? null;
+    if (notify && lastOrder.current != null && newest !== lastOrder.current) {
+      // Announce fills the engine made in the background.
+      for (const o of p.orders) {
+        if (o.id === lastOrder.current) break;
+        if (o.status === "COMPLETE" && ENGINE_TYPES[o.type])
+          toast.info(`${ENGINE_TYPES[o.type]}: ${o.side} ${o.qty} ${ticker(o.symbol)} @ ₹${fmt(o.price)}`);
+        if (o.status === "REJECTED") toast.error(`Order rejected: ${ticker(o.symbol)} — ${o.note}`);
+      }
+    }
+    lastOrder.current = newest;
+    setPf(p);
+  }, []);
 
   useEffect(() => {
-    localStorage.setItem(store.key, JSON.stringify(store.data));
-  }, [store]);
+    let alive = true;
+    setLoaded(false);
+    lastOrder.current = null;
+    if (!user) {
+      setPf(EMPTY);
+      return;
+    }
+    const load = (notify) =>
+      api("/portfolio")
+        .then((p) => alive && (apply(p, notify), setLoaded(true)))
+        .catch(() => alive && setLoaded(true));
+    load(false);
+    const id = setInterval(() => load(true), 4000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [user, apply]);
 
-  /**
-   * Fill an order at `price` and deduct brokerage + statutory charges from cash.
-   * `inst` describes an option contract (lot size, strike, expiry, IV) for OPT:* keys.
-   * Options are long-only here: BUY to open, SELL to close.
-   * Returns an error message, or null on success.
-   */
-  const placeOrder = useCallback(
-    ({ symbol, side, qty, price, inst }) => {
-      const q = isCrypto(symbol) ? Math.round(Number(qty) * 10000) / 10000 : Math.floor(Number(qty));
-      if (!(q > 0)) return "Enter a valid quantity";
-      if (!(price > 0)) return "Live price not available yet";
-      const held = pf.holdings[symbol];
-      const contract = inst || held?.inst;
-      if (contract?.lot && q % contract.lot !== 0) return `Quantity must be a multiple of lot size ${contract.lot}`;
-
-      const value = q * price;
-      const charges = calcCharges({ key: symbol, side, value });
-
-      if (side === "BUY" && value + charges.total > pf.cash + 1e-6)
-        return `Insufficient funds — need ₹${(value + charges.total).toFixed(2)} incl. charges`;
-      if (side === "SELL" && (!held || held.qty + 1e-9 < q))
-        return contract ? "Option selling (writing) isn't supported — you can only sell what you bought" : `You hold only ${held?.qty || 0} qty`;
-
-      const holdings = { ...pf.holdings };
-      let realized = 0;
-      if (side === "BUY") {
-        const prevQty = held?.qty || 0;
-        const newQty = prevQty + q;
-        holdings[symbol] = {
-          qty: newQty,
-          avg: (prevQty * (held?.avg || 0) + value) / newQty,
-          ...(contract ? { inst: contract } : {}),
-        };
-      } else {
-        realized = (price - held.avg) * q;
-        const left = Math.round((held.qty - q) * 10000) / 10000;
-        if (left > 0) holdings[symbol] = { ...held, qty: left };
-        else delete holdings[symbol];
+  const run = useCallback(
+    async (path, method, body) => {
+      try {
+        const r = await api(path, { method, body: body ? JSON.stringify(body) : undefined });
+        apply(r.portfolio || r);
+        return { error: null, ...r };
+      } catch (e) {
+        return { error: e.message };
       }
-
-      const order = {
-        id: Date.now(),
-        time: new Date().toISOString(),
-        symbol,
-        side,
-        qty: q,
-        price,
-        realized,
-        charges: charges.total,
-      };
-      setStore({
-        key,
-        data: {
-          cash: pf.cash + (side === "BUY" ? -(value + charges.total) : value - charges.total),
-          holdings,
-          realized: pf.realized + realized,
-          charges: (pf.charges || 0) + charges.total,
-          orders: [order, ...pf.orders].slice(0, 200),
-        },
-      });
-      return null;
     },
-    [pf, key]
+    [apply]
   );
 
-  const reset = useCallback(() => setStore({ key, data: fresh(startCash) }), [key, startCash]);
+  /** { symbol, side, qty, type: MARKET|LIMIT|SL-M, price?, trigger?, target?, stoploss? } */
+  const placeOrder = useCallback(async (order) => {
+    const r = await run("/portfolio/orders", "POST", order);
+    return { error: r.error, status: r.fill?.status, price: r.fill?.price };
+  }, [run]);
 
-  return <PortfolioContext.Provider value={{ pf, placeOrder, reset }}>{children}</PortfolioContext.Provider>;
+  const cancelOrder = useCallback((id) => run(`/portfolio/orders/${id}`, "DELETE"), [run]);
+  const modifyOrder = useCallback((id, patch) => run(`/portfolio/orders/${id}`, "PATCH", patch), [run]);
+  const setExits = useCallback((symbol, exits) => run("/portfolio/positions", "PATCH", { symbol, ...exits }), [run]);
+  const moveFunds = useCallback((type, amount) => run("/portfolio/funds", "POST", { type, amount }), [run]);
+  const reset = useCallback(() => run("/portfolio/reset", "POST"), [run]);
+
+  return (
+    <PortfolioContext.Provider value={{ pf, loaded, placeOrder, cancelOrder, modifyOrder, setExits, moveFunds, reset }}>
+      {children}
+    </PortfolioContext.Provider>
+  );
 }
 
 export const usePortfolio = () => useContext(PortfolioContext);

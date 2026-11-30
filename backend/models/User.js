@@ -1,12 +1,13 @@
+import mongoose from "mongoose";
 
+const userSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true, maxlength: 60 },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    password: { type: String, required: true },
+    balance: { type: Number, default: 100000 },
+  },
+  { timestamps: true }
+);
 
-const mongoose = require("mongoose")
-
-const userSchema = new mongoose.Schema({
-    name : String,
-    email : {type : String, unique:true},
-    password : String,
-    balance : {type : Number, default: 100000}
-});
-
-module.exports = mongoose.model("User", userSchema)
+export default mongoose.model("User", userSchema);

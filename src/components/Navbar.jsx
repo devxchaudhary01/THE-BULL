@@ -1,5 +1,5 @@
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { LogOut, User } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { useQuotes } from "../hooks/useMarket";
 import { INDICES, fmt, ticker, toneClass } from "../lib/market";
 import { useAuth } from "../context/AuthContext";
@@ -47,6 +47,7 @@ const Navbar = () => {
           {[
             ["/", "Chart"],
             ["/options", "Option Chain"],
+            ["/leaderboard", "Leaderboard"],
           ].map(([to, label]) => (
             <NavLink
               key={to}
@@ -94,10 +95,12 @@ const Navbar = () => {
 
           {user ? (
             <div className="flex items-center gap-2">
-              <span className="hidden items-center gap-1.5 text-sm text-slate-300 md:inline-flex">
-                <User size={15} className="text-mute" />
-                {user.name}
-              </span>
+              <Link to="/profile" className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-white/5" title="Profile">
+                <span className="grid h-7 w-7 place-items-center rounded-full bg-gradient-to-br from-amber-300 to-orange-600 text-[11px] font-black text-ink-950">
+                  {user.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
+                </span>
+                <span className="hidden text-sm text-slate-300 md:inline">{user.name.split(" ")[0]}</span>
+              </Link>
               <button
                 onClick={() => {
                   logout();

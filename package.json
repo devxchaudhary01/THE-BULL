@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "server": "npm --prefix backend run dev",
+    "start": "npm run build && NODE_ENV=production node backend/server.js"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

@@ -23,13 +23,8 @@ function Signup() {
     }),
     onSubmit: async (values, { setSubmitting }) => {
       try {
-        await api("/auth/register", { method: "POST", body: JSON.stringify(values) });
-        // Log straight in after sign-up.
-        const data = await api("/auth/login", {
-          method: "POST",
-          body: JSON.stringify({ email: values.email, password: values.password }),
-        });
-        login(data.token, { email: values.email, ...data.user });
+        const data = await api("/auth/register", { method: "POST", body: JSON.stringify(values) });
+        login(data.token, data.user);
         toast.success("Account created — you have ₹1,00,000 paper cash");
         navigate("/");
       } catch (e) {

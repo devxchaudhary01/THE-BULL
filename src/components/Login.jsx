@@ -19,7 +19,7 @@ const Login = () => {
     onSubmit: async (values, { setSubmitting }) => {
       try {
         const data = await api("/auth/login", { method: "POST", body: JSON.stringify(values) });
-        login(data.token, { email: values.email, ...data.user });
+        login(data.token, data.user);
         toast.success(`Welcome back, ${data.user.name}`);
         navigate("/");
       } catch (e) {
