@@ -101,7 +101,8 @@ export function historicalVol(closes, days = 30) {
   const c = closes.slice(-(days + 1));
   if (c.length < 10) return null;
   const rets = [];
-  for (let i = 1; i < c.length; i++) rets.push(Math.log(c[i] / c[i - 1]));
+  // Clip outliers (gaps from corporate actions / one-off news) so they don't dominate.
+  for (let i = 1; i < c.length; i++) rets.push(Math.max(-0.04, Math.min(0.04, Math.log(c[i] / c[i - 1]))));
   const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
   const variance = rets.reduce((a, b) => a + (b - mean) ** 2, 0) / (rets.length - 1);
   return Math.sqrt(variance * 252);

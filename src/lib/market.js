@@ -3,11 +3,17 @@ import { optionPrice } from "./options";
 // Shared API + formatting helpers.
 
 export async function api(path, opts = {}) {
+  const token = localStorage.getItem("token");
   const res = await fetch(`/api${path}`, {
-    headers: { "Content-Type": "application/json" },
     ...opts,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...opts.headers,
+    },
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && token) window.dispatchEvent(new Event("bull:unauthorized"));
   if (!res.ok) {
     throw new Error(data.msg || data.message || data.error || `Request failed (${res.status})`);
   }
@@ -111,13 +117,18 @@ export function ema(values, period) {
 
 /** Last price for any holding key (stock/index/crypto from quotes, options repriced from spot). */
 export function ltpOf(key, holding, quotes) {
+  if (quotes[key]?.price != null) return quotes[key].price; // server quotes options too
   if (key.startsWith("OPT:")) {
     const inst = holding?.inst;
-    return inst ? optionPrice(inst, quotes[inst.spotSymbol]?.price) : null;
+    return inst?.iv ? optionPrice(inst, quotes[inst.spotSymbol]?.price) : null;
   }
-  return quotes[key]?.price;
+  return null;
 }
 
 /** Symbols to poll for a set of holdings (options -> their underlying). */
-export const quoteSymbolsFor = (holdings) =>
-  Object.entries(holdings).map(([k, h]) => (k.startsWith("OPT:") ? h.inst?.spotSymbol : k)).filter(Boolean);
+export const quoteSymbolsFor = (holdings, pending = []) => [
+  ...Object.keys(holdings),
+  ...pending.map((p) => p.symbol),
+];
+
+export const isOption = (s) => s.startsWith("OPT:");

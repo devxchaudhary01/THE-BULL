@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { api } from "../lib/market";
 
 export const AuthContext = createContext(null);
 
@@ -26,6 +27,20 @@ export const AuthProvider = ({ children }) => {
     localStorage.removeItem("userdata");
     setUser(null);
   }, []);
+
+  // Validate a saved session once on load; any 401 later logs out.
+  useEffect(() => {
+    if (localStorage.getItem("token")) {
+      api("/auth/me")
+        .then(({ user: u }) => {
+          localStorage.setItem("userdata", JSON.stringify(u));
+          setUser(u);
+        })
+        .catch(() => {});
+    }
+    window.addEventListener("bull:unauthorized", logout);
+    return () => window.removeEventListener("bull:unauthorized", logout);
+  }, [logout]);
 
   return <AuthContext.Provider value={{ user, setUser, login, logout }}>{children}</AuthContext.Provider>;
 };

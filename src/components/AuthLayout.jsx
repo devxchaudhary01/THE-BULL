@@ -11,6 +11,10 @@ export function AuthLayout({ title, subtitle, children }) {
           <p className="mt-1 text-sm text-mute">{subtitle}</p>
         </div>
         {children}
+        <p className="mt-6 border-t border-white/[0.06] pt-4 text-center text-[11px] leading-relaxed text-mute">
+          The Bull is a paper-trading simulator with virtual money. Nothing here is investment advice, and no real
+          orders are placed. Market data may be delayed.
+        </p>
       </div>
     </main>
   );

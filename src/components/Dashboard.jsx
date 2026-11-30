@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { Loader2 } from "lucide-react";
 import { useCandles, useQuotes, useStoredState } from "../hooks/useMarket";
@@ -13,6 +13,7 @@ import {
   fmt,
   fmtCompact,
   isIntraday,
+  isOption,
   normalizeSymbol,
   quoteSymbolsFor,
   ticker,
@@ -37,10 +38,11 @@ export default function Dashboard() {
   const chartPanel = useRef(null);
   const [isFull, toggleFull] = useFullscreen(chartPanel);
 
-  const { pf } = usePortfolio();
+  const { pf, setExits, modifyOrder } = usePortfolio();
+  const [prefill, setPrefill] = useState(null);
   const symbols = useMemo(
-    () => [...new Set([...watch, ...quoteSymbolsFor(pf.holdings), selected])],
-    [watch, pf.holdings, selected]
+    () => [...new Set([...watch, ...quoteSymbolsFor(pf.holdings, pf.pending), selected])],
+    [watch, pf.holdings, pf.pending, selected]
   );
   const { quotes, updatedAt, error: quoteErr } = useQuotes(symbols, 5000);
   const { data, key, loading, error } = useCandles(selected, tf);
@@ -48,6 +50,43 @@ export default function Dashboard() {
   const showingData = data && key?.startsWith(`${selected}|`) ? data : null;
   const quote = quotes[selected] || showingData?.quote;
   const cs = currencySymbol(quote?.currency);
+
+  // Lines on the chart: position avg, draggable SL / Target, and open orders (draggable price).
+  const held = pf.holdings[selected];
+  const orderLines = useMemo(() => {
+    const lines = [];
+    const drop = async (r, what) => (r.error ? toast.error(r.error) : toast.success(`${what} moved`));
+    if (held) {
+      lines.push({ id: "avg", price: held.avg, color: "#60a5fa", title: `AVG ${held.qty}` });
+      if (held.stoploss != null)
+        lines.push({
+          id: "sl", price: held.stoploss, color: "#f43f5e", title: "SL", dashed: true, draggable: true,
+          onDrag: async (p) => drop(await setExits(selected, { stoploss: p }), "Stop-loss"),
+        });
+      if (held.target != null)
+        lines.push({
+          id: "tgt", price: held.target, color: "#22c55e", title: "TGT", dashed: true, draggable: true,
+          onDrag: async (p) => drop(await setExits(selected, { target: p }), "Target"),
+        });
+    }
+    pf.pending
+      .filter((o) => o.symbol === selected)
+      .forEach((o) => {
+        const field = o.type === "LIMIT" ? "price" : "trigger";
+        lines.push({
+          id: `o${o.id}`, price: o[field], color: "#f5b301", dashed: true, draggable: true,
+          title: `${o.side} ${o.type} ${o.qty}`,
+          onDrag: async (p) => drop(await modifyOrder(o.id, { [field]: p }), "Order"),
+        });
+      });
+    return lines;
+  }, [held, pf.pending, selected, setExits, modifyOrder]);
+
+  const onContextAction = (action, price) => {
+    const [side, kind] = action.split("_");
+    setPrefill({ side, type: kind === "LIMIT" ? "LIMIT" : "SL-M", price, nonce: Date.now() });
+    toast.info(`Order form set: ${side} ${kind === "LIMIT" ? "Limit" : "SL-M"} @ ${price}. Review and place.`);
+  };
 
   const addSymbol = async (raw) => {
     const s = normalizeSymbol(raw);
@@ -93,7 +132,19 @@ export default function Dashboard() {
                   {quote?.exchange || "—"}
                 </span>
               </div>
-              <div className="text-xs text-mute">{quote?.name}</div>
+              <div className="flex items-center gap-2 text-xs text-mute">
+                {quote?.name}
+                {isOption(selected) && (
+                  <>
+                    <span className={`rounded px-1.5 py-px text-[10px] font-semibold ${quote?.source === "angel" ? "bg-up/15 text-up" : "bg-amber-400/15 text-amber-300"}`}>
+                      {quote?.source === "angel" ? "LIVE · Angel One" : "CALCULATED"}
+                    </span>
+                    <Link to={`/options?u=${selected.split(":")[1]}`} className="text-brand hover:underline">
+                      Option chain →
+                    </Link>
+                  </>
+                )}
+              </div>
               <div className="mt-2 flex items-center gap-3">
                 <span className="text-3xl font-semibold text-white">
                   <span className="text-xl text-mute">{cs}</span>
@@ -108,8 +159,17 @@ export default function Dashboard() {
               <Stat label="Day low" value={fmt(quote?.dayLow)} />
               <Stat label="Prev close" value={fmt(quote?.prevClose)} />
               <Stat label="Volume" value={fmtCompact(quote?.volume)} />
-              <Stat label="52W high" value={fmt(quote?.high52)} />
-              <Stat label="52W low" value={fmt(quote?.low52)} />
+              {isOption(selected) ? (
+                <>
+                  <Stat label="Spot" value={fmt(quote?.spot)} />
+                  <Stat label="OI · Lot" value={`${fmtCompact(quote?.oi)} · ${quote?.lot ?? "--"}`} />
+                </>
+              ) : (
+                <>
+                  <Stat label="52W high" value={fmt(quote?.high52)} />
+                  <Stat label="52W low" value={fmt(quote?.low52)} />
+                </>
+              )}
             </div>
           </div>
 
@@ -158,6 +218,9 @@ export default function Dashboard() {
               intraday={isIntraday(tf.interval)}
               resetKey={key}
               indicators={indicators}
+              symbol={selected}
+              orderLines={orderLines}
+              onContextAction={onContextAction}
             />
             {!showingData && (
               <div className="absolute inset-0 grid place-items-center text-sm text-mute">
@@ -171,7 +234,7 @@ export default function Dashboard() {
       </section>
 
       <div className="order-3 lg:col-start-2 xl:col-start-3 xl:row-start-1 xl:min-h-0 xl:overflow-y-auto">
-        <TradePanel symbol={selected} quote={quote} quotes={quotes} />
+        <TradePanel symbol={selected} quote={quote} quotes={quotes} prefill={prefill} />
       </div>
     </main>
   );
